@@ -27,6 +27,7 @@ if uploaded is not None:
                     if name and name.lower() != "nan":
                         country = str(row.get(country_col, "")).strip() if country_col != "None" else ""
                         records.append((name, country if country.lower() != "nan" else ""))
+                skipped_blank = len(table) - len(records)
                 pairs = [company_key(name, country) for name, country in records]
                 unique_pairs = list(dict.fromkeys(pairs))
                 duplicates = len(pairs) - len(unique_pairs)
@@ -34,6 +35,8 @@ if uploaded is not None:
                 st.success(f"Loaded {len(unique_pairs)} unique company/country pairs.")
                 if duplicates:
                     st.caption(f"Skipped {duplicates} duplicate rows; country-specific records remain separate.")
+                if skipped_blank:
+                    st.caption(f"Skipped {skipped_blank} rows without a company name.")
     except Exception as e:
         st.error(f"Cannot read file: {e}")
 
