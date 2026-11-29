@@ -27,8 +27,13 @@ if uploaded is not None:
                     if name and name.lower() != "nan":
                         country = str(row.get(country_col, "")).strip() if country_col != "None" else ""
                         records.append((name, country if country.lower() != "nan" else ""))
-                st.session_state["companies"] = list(dict.fromkeys(company_key(name, country) for name, country in records))
-                st.success(f"Loaded {len(st.session_state['companies'])} unique company/country pairs.")
+                pairs = [company_key(name, country) for name, country in records]
+                unique_pairs = list(dict.fromkeys(pairs))
+                duplicates = len(pairs) - len(unique_pairs)
+                st.session_state["companies"] = unique_pairs
+                st.success(f"Loaded {len(unique_pairs)} unique company/country pairs.")
+                if duplicates:
+                    st.caption(f"Skipped {duplicates} duplicate rows; country-specific records remain separate.")
     except Exception as e:
         st.error(f"Cannot read file: {e}")
 
