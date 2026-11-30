@@ -202,7 +202,9 @@ def discover_search(company, country="", max_results=6, pause=2.0):
                         continue
                     item["search_source"] = backend
                     if dom not in candidates:
-                        candidates[dom] = dict(item, href=url)
+                        candidates[dom] = dict(item, href=url, discovery_sources=[backend])
+                    elif backend not in candidates[dom]["discovery_sources"]:
+                        candidates[dom]["discovery_sources"].append(backend)
                 if len(candidates) >= max_results:
                     return candidates, errors
             except Exception as exc:
@@ -222,11 +224,15 @@ def discover_search(company, country="", max_results=6, pause=2.0):
                     dom = domain_from(url)
                     if not dom:
                         continue
-                    candidates.setdefault(dom, {
+                    candidate = {
                         "href": url, "title": item.findtext("title") or "",
                         "body": item.findtext("description") or "",
-                        "search_source": "bing-rss",
-                    })
+                        "search_source": "bing-rss", "discovery_sources": ["bing-rss"],
+                    }
+                    if dom not in candidates:
+                        candidates[dom] = candidate
+                    elif "bing-rss" not in candidates[dom]["discovery_sources"]:
+                        candidates[dom]["discovery_sources"].append("bing-rss")
             except Exception as exc:
                 errors.append("RSS " + provider_error("bing", exc))
             time.sleep(pause)
@@ -280,6 +286,7 @@ def discover_wikidata(company, max_results=4):
                 candidates.setdefault(dom, {
                     "href": url, "title": item.get("label", ""), "body": item.get("description", ""),
                     "search_source": "wikidata", "source_entity": "https://www.wikidata.org/wiki/" + item["id"],
+                    "discovery_sources": ["wikidata"],
                 })
                 if len(candidates) >= max_results:
                     return candidates, errors
@@ -372,11 +379,28 @@ def discover_candidates(company, country, max_results, pause, cx=None, refresh=F
     structured, structured_errors = discover_wikidata(company)
     errors.extend(structured_errors)
     for dom, candidate in candidates.items():
-        structured.setdefault(dom, candidate)
+        if dom not in structured:
+            structured[dom] = candidate
+            continue
+        # Keep source provenance, but do not count duplicate discovery paths as
+        # independent proof or change the homepage-based ranking.
+        existing = structured[dom]
+        sources = existing.setdefault("discovery_sources", [existing.get("search_source", "unknown")])
+        for source in candidate.get("discovery_sources", [candidate.get("search_source", "unknown")]):
+            if source and source not in sources:
+                sources.append(source)
+        entities = existing.setdefault("source_entities", [])
+        if existing.get("source_entity") and existing["source_entity"] not in entities:
+            entities.append(existing["source_entity"])
+        if candidate.get("source_entity"):
+            if candidate["source_entity"] not in entities:
+                entities.append(candidate["source_entity"])
     if structured and not errors:
         # Persist only fields used by the scorer, not arbitrary upstream metadata.
         clean = {dom: {field: str(item.get(field) or "") for field in
                        ("href", "title", "body", "search_source", "source_entity")}
+                 | {"discovery_sources": list(item.get("discovery_sources", [])),
+                    "source_entities": list(item.get("source_entities", []))}
                  for dom, item in structured.items()}
         cache_put(cx, key, clean)
     return structured, errors, False
@@ -406,6 +430,9 @@ def lookup(company, country="", max_results=6, pause=2.0, cx=None, refresh=False
             site_errors.append(f"{dom}: {err}")
         search_title = result.get("title", "")
         search_snippet = result.get("body", "")
+        discovery_sources = result.get("discovery_sources", [])
+        other_sources = [source for source in discovery_sources
+                         if source != result.get("search_source")]
         # Titles often contain an exact brand followed by a marketing tagline.
         # A title alone is weaker than full-page evidence, so cap its contribution.
         title_parts = re.split(r"\s+[|–—-]\s+|\s*\|\s*", title)
@@ -429,7 +456,9 @@ def lookup(company, country="", max_results=6, pause=2.0, cx=None, refresh=False
             "matched_name": search_title,
             "notes": f"Search: {result.get('search_source', 'unknown')}. "
                      + (err or "Compared website title, meta description and headings")
-                     + (f"; entity: {result['source_entity']}" if result.get("source_entity") else ""),
+                     + (f"; entity: {result['source_entity']}" if result.get("source_entity") else "")
+                     + (f"; other discovery paths (not independent verification): {', '.join(other_sources)}"
+                        if other_sources else ""),
         })
         if cached_homepage:
             scored[-1]["notes"] += "; cached homepage evidence (up to 24h old)"
