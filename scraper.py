@@ -113,6 +113,10 @@ def connect():
                 cache_key TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at REAL NOT NULL
             )''')
             cx.execute("DELETE FROM research_cache WHERE expires_at <= ?", (time.time(),))
+            cx.execute("""CREATE TABLE IF NOT EXISTS research_queue(
+                position INTEGER PRIMARY KEY, company TEXT NOT NULL, country TEXT NOT NULL,
+                UNIQUE(company, country)
+            )""")
         return cx
     except Exception:
         cx.close()
@@ -485,6 +489,47 @@ def lookup(company, country="", max_results=6, pause=2.0, cx=None, refresh=False
     if site_errors:
         best["notes"] += "; some candidate sites unavailable: " + "; ".join(site_errors[:2])
     return best
+
+
+def load_queue(cx):
+    """Return the current local worklist in import order."""
+    return cx.execute("SELECT company, country FROM research_queue ORDER BY position").fetchall()
+
+
+def save_queue(cx, companies, replace=False):
+    """Append distinct company/country pairs or explicitly replace the worklist."""
+    pairs = list(dict.fromkeys(company_key(company, country) for company, country in companies))
+    pairs = [pair for pair in pairs if pair[0]]
+    if not pairs:
+        return len(load_queue(cx))
+    with cx:
+        cx.execute("BEGIN IMMEDIATE")
+        if replace:
+            cx.execute("DELETE FROM research_queue")
+        cx.executemany("INSERT OR IGNORE INTO research_queue(company, country) VALUES (?,?)", pairs)
+    return len(load_queue(cx))
+
+
+def clear_queue(cx):
+    """Remove the worklist only; never delete research results or cache."""
+    with cx:
+        cx.execute("DELETE FROM research_queue")
+
+
+def queue_progress(companies, saved_rows):
+    saved = {company_key(row["company"], row.get("country", "")): row for row in saved_rows}
+    counts = {"pending": 0, "suggested": 0, "unmatched": 0, "approved": 0, "rejected": 0}
+    for company, country in dict.fromkeys(companies):
+        row = saved.get(company_key(company, country))
+        if row is None:
+            counts["pending"] += 1
+        elif row.get("status") in ("approved", "rejected"):
+            counts[row["status"]] += 1
+        elif row.get("domain"):
+            counts["suggested"] += 1
+        else:
+            counts["unmatched"] += 1
+    return counts
 
 
 def eligible_companies(companies, saved_rows, retry_unmatched=False):

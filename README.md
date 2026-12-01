@@ -59,3 +59,9 @@ When all providers are cooling down, the batch stops, saves completed results an
 The local app stores successful, nonempty search candidate sets and successful homepage evidence in SQLite for 24 hours. Candidate sets are keyed by exact company name, country and result limit; homepage evidence is keyed by exact URL. Failed or empty discoveries and failed website requests are not cached. Cached evidence is labeled in result notes, and all candidates still require manual review.
 
 Use **Force fresh research (ignore cache)** for a new lookup, or **Clear research cache** to remove cached data without deleting saved results. Retrying unmatched companies always bypasses the cache. Expired cache entries are removed when the database is opened. The cache is local to your PC; it does not change provider cooldown behavior.
+
+### Saved research queue
+
+Imported company/country pairs now persist in SQLite in import order, so reopening the local app restores the worklist without re-uploading a file. Append is the default; select Replace saved queue to start a different worklist. Invalid or empty imports leave the current queue unchanged. The queue progress display distinguishes pending, suggested, unmatched, approved and rejected records. Clear saved queue requires confirmation and removes only the worklist, not the saved domain research or cache. Existing saved results remain intact; lists imported before this upgrade need to be imported once more because the previous version stored them only in the browser session.
+
+The app still runs one batch at a time. Reopen it and click Find domains automatically to continue after an interruption; this is not a background scheduler.
