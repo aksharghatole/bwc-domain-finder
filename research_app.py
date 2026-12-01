@@ -49,9 +49,6 @@ companies = load_queue(cx)
 with st.expander("Manage saved research queue"):
     st.caption("The queue is stored on this PC. Reopen the app to resume without re-uploading your file.")
     if companies:
-        queue_csv = pd.DataFrame(companies, columns=["company", "country"]).to_csv(index=False)
-        st.download_button("Download saved queue (CSV)", queue_csv.encode("utf-8-sig"),
-                           file_name="bwc_research_queue.csv", mime="text/csv")
         confirm_clear = st.checkbox("Confirm clearing the queue (keeps all research results)")
         if st.button("Clear saved queue", disabled=not confirm_clear):
             clear_queue(cx)
