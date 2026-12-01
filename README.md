@@ -65,3 +65,9 @@ Use **Force fresh research (ignore cache)** for a new lookup, or **Clear researc
 Imported company/country pairs now persist in SQLite in import order, so reopening the local app restores the worklist without re-uploading a file. Append is the default; select Replace saved queue to start a different worklist. Invalid or empty imports leave the current queue unchanged. The queue progress display distinguishes pending, suggested, unmatched, approved and rejected records. Clear saved queue requires confirmation and removes only the worklist, not the saved domain research or cache. Existing saved results remain intact; lists imported before this upgrade need to be imported once more because the previous version stored them only in the browser session.
 
 The app still runs one batch at a time. Reopen it and click Find domains automatically to continue after an interruption; this is not a background scheduler.
+
+### Saved candidate comparison (local app)
+
+The latest nonempty evaluated shortlist for each company/country pair is stored separately from the expiring research cache. Open **Compare researched domain candidates** to inspect ranks, pre-ambiguity confidence, name fit, source paths, homepage text, access errors and entity references. Shortlists survive restarting and clearing the cache. An empty retry does not erase previous evidence, and automated writes cannot replace approved or rejected records or their shortlists. Older results do not have historical shortlist data; only subsequent research produces it.
+
+The comparison is read-only. Candidate confidence is a heuristic ranking aid, not verification, and country evidence remains unknown. Evaluation timestamps are not original source-fetch timestamps when cached evidence is used. A later nonempty retry replaces the shortlist; historical versions are not retained. This does not introduce additional network requests or change the existing export format.
