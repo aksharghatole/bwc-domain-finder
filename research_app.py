@@ -3,7 +3,7 @@ import io
 import sqlite3
 import pandas as pd
 import streamlit as st
-from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache
+from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress
 
 st.set_page_config(page_title="BWC Domain Finder — Research", page_icon="🔎", layout="wide")
 st.title("BWC Domain Finder — Automated Research")
@@ -20,6 +20,7 @@ if uploaded is not None:
             cols = list(table.columns)
             company_col = st.selectbox("Company name column", cols, index=next((i for i, c in enumerate(cols) if "company" in str(c).lower()), 0))
             country_col = st.selectbox("Country column (optional)", ["None"] + cols, index=0)
+            mode = st.radio("Import mode", ["Append to saved queue", "Replace saved queue"], horizontal=True)
             if st.button("Import company list", type="primary"):
                 records = []
                 for _, row in table.iterrows():
@@ -31,8 +32,11 @@ if uploaded is not None:
                 pairs = [company_key(name, country) for name, country in records]
                 unique_pairs = list(dict.fromkeys(pairs))
                 duplicates = len(pairs) - len(unique_pairs)
-                st.session_state["companies"] = unique_pairs
-                st.success(f"Loaded {len(unique_pairs)} unique company/country pairs.")
+                if unique_pairs:
+                    total = save_queue(cx, unique_pairs, replace=mode == "Replace saved queue")
+                    st.success(f"Imported {len(unique_pairs)} unique company/country pairs. Saved queue: {total}.")
+                else:
+                    st.warning("No valid companies found. The existing queue was not changed.")
                 if duplicates:
                     st.caption(f"Skipped {duplicates} duplicate rows; country-specific records remain separate.")
                 if skipped_blank:
@@ -40,13 +44,30 @@ if uploaded is not None:
     except Exception as e:
         st.error(f"Cannot read file: {e}")
 
-# Store the imported list in the active browser session. Results persist in SQLite on disk.
-companies = st.session_state.get("companies", [])
+# The ordered worklist and research results both survive application restarts.
+companies = load_queue(cx)
+with st.expander("Manage saved research queue"):
+    st.caption("The queue is stored on this PC. Reopen the app to resume without re-uploading your file.")
+    if companies:
+        queue_csv = pd.DataFrame(companies, columns=["company", "country"]).to_csv(index=False)
+        st.download_button("Download saved queue (CSV)", queue_csv.encode("utf-8-sig"),
+                           file_name="bwc_research_queue.csv", mime="text/csv")
+        confirm_clear = st.checkbox("Confirm clearing the queue (keeps all research results)")
+        if st.button("Clear saved queue", disabled=not confirm_clear):
+            clear_queue(cx)
+            st.rerun()
 rows = pd.read_sql_query("SELECT * FROM results ORDER BY company, country", cx)
 m1, m2, m3 = st.columns(3)
-m1.metric("Companies in this import", len(companies))
+m1.metric("Companies in saved queue", len(companies))
 m2.metric("Results saved", len(rows))
 m3.metric("Domains suggested", int((rows["domain"].fillna("") != "").sum()) if not rows.empty else 0)
+
+if companies:
+    counts = queue_progress(companies, rows.fillna("").to_dict("records"))
+    completed_count = len(companies) - counts["pending"]
+    st.progress(completed_count / len(companies), text=f"Queue researched: {completed_count}/{len(companies)}")
+    st.caption(f"Pending: {counts['pending']} | Suggested: {counts['suggested']} | "
+               f"Unmatched: {counts['unmatched']} | Approved: {counts['approved']} | Rejected: {counts['rejected']}")
 
 with st.expander("Search settings", expanded=True):
     batch = st.select_slider("Companies per run", options=[5, 10, 25, 50, 100, 250, 500, 1500], value=10)
@@ -129,6 +150,6 @@ if not rows.empty:
     st.download_button("Download CSV", rows.to_csv(index=False).encode("utf-8-sig"),
                        file_name="bwc_company_domains.csv", mime="text/csv")
 else:
-    st.info("Import a CSV/XLSX and run your first batch to see domain candidates here.")
+    st.info("Import a CSV/XLSX or resume your saved queue to see domain candidates here.")
 
 st.caption("Avoid bulk scraping websites where access is prohibited. DuckDuckGo search is accessed via an unofficial library; availability and permitted use may change. The app does not bypass CAPTCHAs or rate limits.")
