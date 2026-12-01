@@ -207,9 +207,29 @@ class DomainFinderTests(unittest.TestCase):
             self.assertEqual(candidates, {})
             self.assertIn("wikidata:", errors[0])
 
+    def test_candidate_sources_are_preserved_without_extra_scoring(self):
+        search = {"acme.example": {
+            "href": "https://acme.example", "title": "Acme Robotics",
+            "search_source": "duckduckgo", "discovery_sources": ["duckduckgo"],
+        }}
+        wikidata = {"acme.example": {
+            "href": "https://acme.example", "title": "Acme Robotics",
+            "search_source": "wikidata", "source_entity": "https://www.wikidata.org/wiki/Q1",
+            "discovery_sources": ["wikidata"],
+        }}
+        with patch.object(scraper, "discover_search", return_value=(search, [])), \
+             patch.object(scraper, "discover_wikidata", return_value=(wikidata, [])):
+            candidates, errors, cached = scraper.discover_candidates("Acme Robotics", "Germany", 6, 0)
+
+        self.assertFalse(errors)
+        self.assertFalse(cached)
+        self.assertEqual(candidates["acme.example"]["discovery_sources"], ["wikidata", "duckduckgo"])
+        self.assertEqual(candidates["acme.example"]["source_entities"], ["https://www.wikidata.org/wiki/Q1"])
+
     def test_structured_claim_requires_homepage_evidence(self):
         candidate = {"acme.example": {"href": "https://acme.example", "title": "Acme",
-                    "search_source": "wikidata", "source_entity": "https://www.wikidata.org/wiki/Q1"}}
+                    "search_source": "wikidata", "source_entity": "https://www.wikidata.org/wiki/Q1",
+                    "discovery_sources": ["wikidata", "duckduckgo"]}}
         with patch.object(scraper, "discover_search", return_value=({}, [])), \
              patch.object(scraper, "discover_wikidata", return_value=(candidate, [])), \
              patch.object(scraper, "site_evidence", return_value=("", "", "Unavailable", "")), \
@@ -218,7 +238,8 @@ class DomainFinderTests(unittest.TestCase):
 
     def test_title_match_is_capped_and_source_is_saved(self):
         candidate = {"acme.example": {"href": "https://acme.example", "title": "Acme",
-                    "search_source": "wikidata", "source_entity": "https://www.wikidata.org/wiki/Q1"}}
+                    "search_source": "wikidata", "source_entity": "https://www.wikidata.org/wiki/Q1",
+                    "discovery_sources": ["wikidata", "duckduckgo"]}}
         with patch.object(scraper, "discover_search", return_value=({}, [])), \
              patch.object(scraper, "discover_wikidata", return_value=(candidate, [])), \
              patch.object(scraper, "site_evidence", return_value=("Acme | Solutions", "Acme Solutions Worldwide", "", "https://acme.example")), \
@@ -228,6 +249,7 @@ class DomainFinderTests(unittest.TestCase):
             self.assertLessEqual(result["confidence"], 74)
             self.assertEqual(result["status"], "review")
             self.assertIn("https://www.wikidata.org/wiki/Q1", result["notes"])
+            self.assertIn("other discovery paths (not independent verification): duckduckgo", result["notes"])
 
     def test_search_includes_country_without_legal_suffix(self):
         with patch.object(scraper, "DDGS") as ddgs:
