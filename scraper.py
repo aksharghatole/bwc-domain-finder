@@ -576,6 +576,45 @@ def load_candidate_snapshot(cx, company, country=""):
     return json.loads(row[0]), row[1]
 
 
+def safe_spreadsheet_cell(value):
+    """Escape untrusted text that spreadsheet software could evaluate as a formula."""
+    if not isinstance(value, str):
+        return value
+    stripped = value.lstrip()
+    if value.startswith(("\t", "\r")) or stripped.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def candidate_export_rows(company, country, candidates, evaluated_at="", current_domain="", current_status=""):
+    """Flatten a saved shortlist for spreadsheet export without losing its evidence context."""
+    fields = (
+        ("Company", company), ("Country", country), ("Evaluated at", evaluated_at),
+        ("Current domain", current_domain), ("Current status", current_status),
+    )
+    rows = []
+    for item in candidates:
+        row = {name: safe_spreadsheet_cell(value) for name, value in fields}
+        row.update({
+            "Rank": item.get("rank", ""),
+            "Candidate domain": safe_spreadsheet_cell(item.get("domain", "")),
+            "Confidence": item.get("confidence", ""),
+            "Name fit": item.get("name_score", ""),
+            "Country evidence": safe_spreadsheet_cell(item.get("country_evidence", "")),
+            "Discovery sources": safe_spreadsheet_cell("; ".join(map(str, item.get("discovery_sources") or []))),
+            "Discovery URL": safe_spreadsheet_cell(item.get("discovery_url", "")),
+            "Evidence URL": safe_spreadsheet_cell(item.get("evidence_url", "")),
+            "Evidence title": safe_spreadsheet_cell(item.get("evidence_title", "")),
+            "Matched name": safe_spreadsheet_cell(item.get("matched_name", "")),
+            "Homepage evidence": safe_spreadsheet_cell(item.get("homepage_evidence", "")),
+            "Access error": safe_spreadsheet_cell(item.get("access_error", "")),
+            "Source entities": safe_spreadsheet_cell("; ".join(map(str, item.get("source_entities") or []))),
+            "Notes": safe_spreadsheet_cell(item.get("notes", "")),
+        })
+        rows.append(row)
+    return rows
+
+
 def write_result(cx, company, result, country=""):
     company, country = company_key(company, country)
     if not company:
