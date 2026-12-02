@@ -3,7 +3,7 @@ import io
 import sqlite3
 import pandas as pd
 import streamlit as st
-from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress
+from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress, load_candidate_snapshot
 
 st.set_page_config(page_title="BWC Domain Finder — Research", page_icon="🔎", layout="wide")
 st.title("BWC Domain Finder — Automated Research")
@@ -148,5 +148,38 @@ if not rows.empty:
                        file_name="bwc_company_domains.csv", mime="text/csv")
 else:
     st.info("Import a CSV/XLSX or resume your saved queue to see domain candidates here.")
+
+with st.expander("Compare researched domain candidates"):
+    snapshot_keys = cx.execute("SELECT company, country FROM candidate_snapshots ORDER BY company, country").fetchall()
+    if not snapshot_keys:
+        st.info("Run research to save candidate evidence. Older results have no saved shortlist yet.")
+    else:
+        key = st.selectbox("Company to compare", snapshot_keys,
+                           format_func=lambda pair: f"{pair[0]} — {pair[1] or 'country unspecified'}")
+        candidates, evaluated_at = load_candidate_snapshot(cx, *key)
+        current = cx.execute("SELECT domain, status FROM results WHERE company=? AND country=?", key).fetchone()
+        if current:
+            st.write(f"Currently saved: {current[0] or 'no domain'} ({current[1]})")
+        st.caption(f"Last nonempty shortlist evaluated: {evaluated_at}. Cached source evidence may be older. "
+                   "Rank and confidence are heuristics before the competing-domain penalty, not proof of ownership. "
+                   "Country identity is not yet independently verified.")
+        if candidates:
+            comparison = pd.DataFrame([{
+                "Rank": item["rank"], "Domain": item["domain"],
+                "Confidence": item["confidence"], "Name fit": item["name_score"],
+                "Country evidence": item["country_evidence"],
+                "Sources": ", ".join(item["discovery_sources"]),
+                "Evidence URL": item["evidence_url"],
+                "Access error": item["access_error"],
+            } for item in candidates])
+            st.dataframe(comparison, hide_index=True, use_container_width=True,
+                         column_config={"Evidence URL": st.column_config.LinkColumn("Evidence URL")})
+            domain = st.selectbox("Inspect evidence", [item["domain"] for item in candidates])
+            detail = next(item for item in candidates if item["domain"] == domain)
+            st.text(detail["homepage_evidence"] or "No accessible homepage evidence.")
+            st.text(detail["notes"])
+            if detail["source_entities"]:
+                st.text("Structured source entities: " + ", ".join(detail["source_entities"]))
+            st.caption("This comparison is read-only; it does not change approved or rejected records.")
 
 st.caption("Avoid bulk scraping websites where access is prohibited. DuckDuckGo search is accessed via an unofficial library; availability and permitted use may change. The app does not bypass CAPTCHAs or rate limits.")

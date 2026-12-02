@@ -117,6 +117,10 @@ def connect():
                 position INTEGER PRIMARY KEY, company TEXT NOT NULL, country TEXT NOT NULL,
                 UNIQUE(company, country)
             )""")
+            cx.execute("""CREATE TABLE IF NOT EXISTS candidate_snapshots(
+                company TEXT NOT NULL, country TEXT NOT NULL, payload TEXT NOT NULL,
+                evaluated_at TEXT NOT NULL, PRIMARY KEY(company, country)
+            )""")
         return cx
     except Exception:
         cx.close()
@@ -458,6 +462,16 @@ def lookup(company, country="", max_results=6, pause=2.0, cx=None, refresh=False
             "domain": dom, "confidence": confidence,
             "evidence_url": final_url or url, "evidence_title": title or search_title,
             "matched_name": search_title,
+            "homepage_evidence": evidence,
+            "access_error": err,
+            "discovery_url": url,
+            "discovery_sources": list(dict.fromkeys(discovery_sources or [result.get("search_source", "unknown")])),
+            "source_entities": list(dict.fromkeys([entity for entity in
+                [result.get("source_entity", ""), *result.get("source_entities", [])] if entity])),
+            "name_score": round(company_score, 3),
+            "country_evidence": "unknown",
+            "cached_homepage": cached_homepage,
+            "cached_discovery": cached_discovery,
             "notes": f"Search: {result.get('search_source', 'unknown')}. "
                      + (err or "Compared website title, meta description and headings")
                      + (f"; entity: {result['source_entity']}" if result.get("source_entity") else "")
@@ -470,14 +484,17 @@ def lookup(company, country="", max_results=6, pause=2.0, cx=None, refresh=False
             time.sleep(max(0.5, pause / 2))
 
     scored.sort(key=lambda row: row["confidence"], reverse=True)
+    # Keep the evaluated alternatives even when none qualifies as a suggestion.
+    snapshot = [dict(row, rank=rank) for rank, row in enumerate(scored, 1)]
     if not scored or scored[0]["confidence"] < 40:
         return {
             "domain": "", "confidence": 0, "evidence_url": "",
             "evidence_title": "", "matched_name": "",
             "status": "review",
+            "candidates": snapshot,
             "notes": "No defensible domain match. " + "; ".join((site_errors + errors)[:3]),
         }
-    best = scored[0]
+    best = dict(scored[0])
     if len(scored) > 1 and best["confidence"] - scored[1]["confidence"] < 10:
         best["confidence"] = min(best["confidence"], 60)
         best["notes"] += "; competing plausible domains"
@@ -488,6 +505,7 @@ def lookup(company, country="", max_results=6, pause=2.0, cx=None, refresh=False
         best["notes"] += "; some search sources unavailable: " + "; ".join(errors[:2])
     if site_errors:
         best["notes"] += "; some candidate sites unavailable: " + "; ".join(site_errors[:2])
+    best["candidates"] = snapshot
     return best
 
 
@@ -549,20 +567,36 @@ def eligible_companies(companies, saved_rows, retry_unmatched=False):
     return pending
 
 
+def load_candidate_snapshot(cx, company, country=""):
+    """Return the latest nonempty evaluated shortlist, independent of the cache."""
+    row = cx.execute("SELECT payload, evaluated_at FROM candidate_snapshots WHERE company=? AND country=?",
+                     company_key(company, country)).fetchone()
+    if row is None:
+        return [], ""
+    return json.loads(row[0]), row[1]
+
+
 def write_result(cx, company, result, country=""):
     company, country = company_key(company, country)
     if not company:
         raise ValueError("Company name is required")
-    cx.execute("""INSERT INTO results(company, country, domain, confidence, evidence_url, evidence_title,
-            matched_name, status, notes, checked_at) VALUES (?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(company, country) DO UPDATE SET
-            domain=excluded.domain, confidence=excluded.confidence,
-            evidence_url=excluded.evidence_url, evidence_title=excluded.evidence_title,
-            matched_name=excluded.matched_name, status=excluded.status,
-            notes=excluded.notes, checked_at=excluded.checked_at
-        WHERE COALESCE(results.status, '') NOT IN ('approved', 'rejected')""",
-        (company, country, result.get("domain", ""), result.get("confidence", 0),
-         result.get("evidence_url", ""), result.get("evidence_title", ""),
-         result.get("matched_name", ""), result.get("status", "review"),
-         result.get("notes", ""), datetime.now(timezone.utc).isoformat()))
-    cx.commit()
+    with cx:
+        cursor = cx.execute("""INSERT INTO results(company, country, domain, confidence, evidence_url, evidence_title,
+                matched_name, status, notes, checked_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(company, country) DO UPDATE SET
+                domain=excluded.domain, confidence=excluded.confidence,
+                evidence_url=excluded.evidence_url, evidence_title=excluded.evidence_title,
+                matched_name=excluded.matched_name, status=excluded.status,
+                notes=excluded.notes, checked_at=excluded.checked_at
+            WHERE COALESCE(results.status, '') NOT IN ('approved', 'rejected')""",
+            (company, country, result.get("domain", ""), result.get("confidence", 0),
+             result.get("evidence_url", ""), result.get("evidence_title", ""),
+             result.get("matched_name", ""), result.get("status", "review"),
+             result.get("notes", ""), datetime.now(timezone.utc).isoformat()))
+        if cursor.rowcount and result.get("candidates"):
+            # No empty/error-only retry may erase an earlier shortlist.
+            cx.execute("""INSERT INTO candidate_snapshots(company, country, payload, evaluated_at)
+                VALUES (?,?,?,?) ON CONFLICT(company, country) DO UPDATE SET
+                payload=excluded.payload, evaluated_at=excluded.evaluated_at""",
+                (company, country, json.dumps(result["candidates"], ensure_ascii=False),
+                 datetime.now(timezone.utc).isoformat()))
