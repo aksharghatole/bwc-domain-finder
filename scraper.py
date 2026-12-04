@@ -586,6 +586,14 @@ def safe_spreadsheet_cell(value):
     return value
 
 
+def safe_spreadsheet_records(records):
+    """Escape untrusted text fields in saved-result rows before CSV/XLSX export."""
+    return [
+        {key: safe_spreadsheet_cell(value) for key, value in record.items()}
+        for record in records
+    ]
+
+
 def candidate_export_rows(company, country, candidates, evaluated_at="", current_domain="", current_status=""):
     """Flatten a saved shortlist for spreadsheet export without losing its evidence context."""
     fields = (
