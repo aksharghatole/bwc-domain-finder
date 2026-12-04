@@ -16,6 +16,32 @@ class CandidateEvidenceTests(unittest.TestCase):
         self.cx = scraper.connect()
         self.addCleanup(lambda: self.cx.close())
 
+    def test_candidate_export_preserves_evidence_and_escapes_formulas(self):
+        candidates = [{
+            "rank": 1, "domain": "=HYPERLINK(\"https://bad.example\",\"click\")",
+            "confidence": 72, "name_score": 0.8, "country_evidence": "unknown",
+            "discovery_sources": ["bing", "wikidata"], "discovery_url": "+CMD|' /C calc'!A0",
+            "evidence_url": "https://safe.example/about", "evidence_title": "@SUM(A1:A2)",
+            "matched_name": "Acme", "homepage_evidence": "  =1+1",
+            "access_error": "\t=cmd", "source_entities": ["https://www.wikidata.org/wiki/Q1"],
+            "notes": "-2+3",
+        }]
+        rows = scraper.candidate_export_rows("Acme", "UK", candidates, "2026-12-02T10:00:00Z",
+                                             "=pending", "review")
+        row = rows[0]
+        self.assertEqual(row["Company"], "Acme")
+        self.assertEqual(row["Candidate domain"], "'=HYPERLINK(\"https://bad.example\",\"click\")")
+        self.assertEqual(row["Current domain"], "'=pending")
+        self.assertEqual(row["Evidence title"], "'@SUM(A1:A2)")
+        self.assertEqual(row["Homepage evidence"], "'  =1+1")
+        self.assertEqual(row["Access error"], "'" + chr(9) + "=cmd")
+        self.assertEqual(row["Notes"], "'-2+3")
+        self.assertEqual(row["Discovery sources"], "bing; wikidata")
+        self.assertEqual(row["Evidence URL"], "https://safe.example/about")
+        self.assertEqual(row["Rank"], 1)
+        self.assertEqual(scraper.safe_spreadsheet_cell(-2), -2)
+        self.assertEqual(scraper.safe_spreadsheet_cell("normal value"), "normal value")
+
     def test_shortlist_survives_reconnect_and_cache_clear(self):
         candidates = [{"domain": "a.example", "rank": 1, "discovery_sources": ["bing", "wikidata"]},
                       {"domain": "b.example", "rank": 2}]

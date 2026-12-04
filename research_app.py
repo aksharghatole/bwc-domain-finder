@@ -3,7 +3,7 @@ import io
 import sqlite3
 import pandas as pd
 import streamlit as st
-from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress, load_candidate_snapshot
+from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress, load_candidate_snapshot, candidate_export_rows
 
 st.set_page_config(page_title="BWC Domain Finder — Research", page_icon="🔎", layout="wide")
 st.title("BWC Domain Finder — Automated Research")
@@ -174,6 +174,19 @@ with st.expander("Compare researched domain candidates"):
             } for item in candidates])
             st.dataframe(comparison, hide_index=True, use_container_width=True,
                          column_config={"Evidence URL": st.column_config.LinkColumn("Evidence URL")})
+            current_domain, current_status = current or ("", "")
+            export_rows = candidate_export_rows(key[0], key[1], candidates, evaluated_at,
+                                               current_domain or "", current_status or "")
+            export_frame = pd.DataFrame(export_rows)
+            csv_data = export_frame.to_csv(index=False).encode("utf-8-sig")
+            st.download_button("Download candidate evidence CSV", csv_data,
+                               file_name="bwc_candidate_evidence.csv", mime="text/csv")
+            workbook = io.BytesIO()
+            with pd.ExcelWriter(workbook, engine="openpyxl") as writer:
+                export_frame.to_excel(writer, index=False, sheet_name="Candidate evidence")
+            st.download_button("Download candidate evidence Excel", workbook.getvalue(),
+                               file_name="bwc_candidate_evidence.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             domain = st.selectbox("Inspect evidence", [item["domain"] for item in candidates])
             detail = next(item for item in candidates if item["domain"] == domain)
             st.text(detail["homepage_evidence"] or "No accessible homepage evidence.")
