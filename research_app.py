@@ -3,7 +3,7 @@ import io
 import sqlite3
 import pandas as pd
 import streamlit as st
-from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress, load_candidate_snapshot, candidate_export_rows
+from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress, load_candidate_snapshot, candidate_export_rows, safe_spreadsheet_records
 
 st.set_page_config(page_title="BWC Domain Finder — Research", page_icon="🔎", layout="wide")
 st.title("BWC Domain Finder — Automated Research")
@@ -139,12 +139,16 @@ if not rows.empty:
                         str(row["status"] or "review"), str(row["notes"] or ""), str(row["company"]), str(row["country"])))
         cx.commit()
         st.rerun()
+    # Imported names, notes and evidence are untrusted spreadsheet text. Escape
+    # formula-like cells in downloads without changing the saved research or UI.
+    export_rows = safe_spreadsheet_records(rows.to_dict(orient="records"))
+    export_frame = pd.DataFrame(export_rows, columns=rows.columns)
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        rows.to_excel(writer, index=False, sheet_name="Domains")
+        export_frame.to_excel(writer, index=False, sheet_name="Domains")
     st.download_button("Download Excel", output.getvalue(), file_name="bwc_company_domains.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    st.download_button("Download CSV", rows.to_csv(index=False).encode("utf-8-sig"),
+    st.download_button("Download CSV", export_frame.to_csv(index=False).encode("utf-8-sig"),
                        file_name="bwc_company_domains.csv", mime="text/csv")
 else:
     st.info("Import a CSV/XLSX or resume your saved queue to see domain candidates here.")

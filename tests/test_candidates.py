@@ -42,6 +42,23 @@ class CandidateEvidenceTests(unittest.TestCase):
         self.assertEqual(scraper.safe_spreadsheet_cell(-2), -2)
         self.assertEqual(scraper.safe_spreadsheet_cell("normal value"), "normal value")
 
+    def test_saved_result_export_escapes_formulas_without_mutating_records(self):
+        records = [{
+            "company": "=HYPERLINK(\"https://bad.example\",\"click\")",
+            "country": "UK",
+            "domain": "acme.example",
+            "notes": "  @SUM(A1:A2)",
+            "evidence_title": "\t=cmd",
+            "confidence": 92,
+        }]
+        safe = scraper.safe_spreadsheet_records(records)
+        self.assertEqual(safe[0]["company"], "'=HYPERLINK(\"https://bad.example\",\"click\")")
+        self.assertEqual(safe[0]["notes"], "'  @SUM(A1:A2)")
+        self.assertEqual(safe[0]["evidence_title"], "'\t=cmd")
+        self.assertEqual(safe[0]["domain"], "acme.example")
+        self.assertEqual(safe[0]["confidence"], 92)
+        self.assertEqual(records[0]["company"], "=HYPERLINK(\"https://bad.example\",\"click\")")
+
     def test_shortlist_survives_reconnect_and_cache_clear(self):
         candidates = [{"domain": "a.example", "rank": 1, "discovery_sources": ["bing", "wikidata"]},
                       {"domain": "b.example", "rank": 2}]
