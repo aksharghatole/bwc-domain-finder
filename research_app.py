@@ -3,7 +3,7 @@ import io
 import sqlite3
 import pandas as pd
 import streamlit as st
-from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress, load_candidate_snapshot, candidate_export_rows, safe_spreadsheet_records
+from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress, load_candidate_snapshot, candidate_export_rows, safe_spreadsheet_records, select_candidate_for_review
 
 st.set_page_config(page_title="BWC Domain Finder — Research", page_icon="🔎", layout="wide")
 st.title("BWC Domain Finder — Automated Research")
@@ -197,6 +197,22 @@ with st.expander("Compare researched domain candidates"):
             st.text(detail["notes"])
             if detail["source_entities"]:
                 st.text("Structured source entities: " + ", ".join(detail["source_entities"]))
-            st.caption("This comparison is read-only; it does not change approved or rejected records.")
+            can_select = not current or (current[1] or "").casefold() not in {"approved", "rejected"}
+            if not can_select:
+                st.info("This result is approved or rejected. Its saved domain is protected from candidate replacement.")
+            else:
+                confirm_selection = st.checkbox(
+                    "I reviewed this candidate evidence and want to save the domain for manual review.",
+                    key="confirm_candidate_review_selection",
+                )
+                if st.button("Select this domain for review", disabled=not confirm_selection):
+                    try:
+                        select_candidate_for_review(cx, key[0], key[1], domain)
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    else:
+                        st.success("Candidate saved as the current domain suggestion with review status. It is not verified or approved.")
+                        st.rerun()
+            st.caption("Selecting a candidate records it for manual review only. Approved or rejected records are never replaced.")
 
 st.caption("Avoid bulk scraping websites where access is prohibited. DuckDuckGo search is accessed via an unofficial library; availability and permitted use may change. The app does not bypass CAPTCHAs or rate limits.")
