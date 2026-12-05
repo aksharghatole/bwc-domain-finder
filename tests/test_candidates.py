@@ -89,6 +89,55 @@ class CandidateEvidenceTests(unittest.TestCase):
         self.assertEqual(self.cx.execute("SELECT domain, status FROM results").fetchone(),
                          ("a.example", "approved"))
 
+    def test_select_saved_candidate_for_review_preserves_provenance(self):
+        candidates = [
+            {"domain": "a.example", "rank": 1, "confidence": 76,
+             "evidence_url": "https://a.example/about", "evidence_title": "Acme contact",
+             "matched_name": "Acme UK", "homepage_evidence": "Address in London"},
+            {"domain": "b.example", "rank": 2, "confidence": 54},
+        ]
+        scraper.write_result(self.cx, "Acme", {"domain": "a.example", "status": "review",
+                                                  "candidates": candidates}, country="UK")
+
+        selected = scraper.select_candidate_for_review(self.cx, "Acme", " UK ", "b.example")
+
+        row = self.cx.execute(
+            """SELECT domain, confidence, evidence_url, evidence_title, matched_name, status, notes
+               FROM results WHERE company=? AND country=?""",
+            ("Acme", "UK"),
+        ).fetchone()
+        self.assertEqual(selected, candidates[1])
+        self.assertEqual(row[:6], ("b.example", 54, "", "", "", "review"))
+        self.assertIn("Manually selected from saved candidate evidence (rank 2) for review.", row[6])
+        self.assertEqual(scraper.load_candidate_snapshot(self.cx, "Acme", "UK")[0], candidates)
+
+    def test_candidate_selection_cannot_replace_approved_or_rejected_results(self):
+        candidates = [{"domain": "a.example", "rank": 1}]
+        for status in ("approved", "rejected"):
+            with self.subTest(status=status):
+                company = f"Acme {status}"
+                scraper.write_result(self.cx, company, {
+                    "domain": "original.example", "status": status, "candidates": candidates,
+                })
+                with self.assertRaisesRegex(ValueError, "cannot be replaced"):
+                    scraper.select_candidate_for_review(self.cx, company, "", "a.example")
+                row = self.cx.execute(
+                    "SELECT domain, status FROM results WHERE company=?", (company,),
+                ).fetchone()
+                self.assertEqual(row, ("original.example", status))
+
+    def test_candidate_selection_requires_a_saved_candidate(self):
+        scraper.write_result(self.cx, "Acme", {
+            "domain": "a.example", "status": "review",
+            "candidates": [{"domain": "a.example", "rank": 1}],
+        })
+        before = self.cx.execute("SELECT domain, status FROM results").fetchone()
+        with self.assertRaisesRegex(ValueError, "from the saved candidate"):
+            scraper.select_candidate_for_review(self.cx, "Acme", "", "other.example")
+        with self.assertRaisesRegex(ValueError, "valid public domain"):
+            scraper.select_candidate_for_review(self.cx, "Acme", "", "http://127.0.0.1")
+        self.assertEqual(self.cx.execute("SELECT domain, status FROM results").fetchone(), before)
+
     def test_lookup_keeps_competing_candidates_and_provenance(self):
         discovered = {
             "a.example": {"href": "https://a.example", "title": "Acme", "search_source": "wikidata",
