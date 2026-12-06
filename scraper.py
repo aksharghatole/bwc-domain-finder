@@ -623,6 +623,59 @@ def candidate_export_rows(company, country, candidates, evaluated_at="", current
     return rows
 
 
+def select_candidate_for_review(cx, company, country, domain):
+    """Save a shortlist candidate as the current suggestion without approving it."""
+    company, country = company_key(company, country)
+    if not company:
+        raise ValueError("Company name is required")
+    selected_domain = domain_from(domain)
+    if not selected_domain:
+        raise ValueError("A valid public domain is required")
+
+    snapshot = cx.execute(
+        "SELECT payload FROM candidate_snapshots WHERE company=? AND country=?",
+        (company, country),
+    ).fetchone()
+    if snapshot is None:
+        raise ValueError("No saved candidate evidence exists for this company and country")
+    candidates = json.loads(snapshot[0])
+    candidate = next(
+        (item for item in candidates
+         if domain_from(item.get("domain", "")) == selected_domain),
+        None,
+    )
+    if candidate is None:
+        raise ValueError("Select a domain from the saved candidate evidence")
+
+    with cx:
+        existing = cx.execute(
+            "SELECT status, notes FROM results WHERE company=? AND country=?",
+            (company, country),
+        ).fetchone()
+        if existing and (existing[0] or "").casefold() in {"approved", "rejected"}:
+            raise ValueError("Approved or rejected results cannot be replaced")
+
+        rank = candidate.get("rank", "")
+        note = f"Manually selected from saved candidate evidence (rank {rank}) for review."
+        notes = " | ".join(part for part in (existing[1] if existing else "", note) if part)
+        cx.execute(
+            """INSERT INTO results(company, country, domain, confidence, evidence_url,
+                    evidence_title, matched_name, status, notes, checked_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(company, country) DO UPDATE SET
+                    domain=excluded.domain, confidence=excluded.confidence,
+                    evidence_url=excluded.evidence_url, evidence_title=excluded.evidence_title,
+                    matched_name=excluded.matched_name, status='review',
+                    notes=excluded.notes, checked_at=excluded.checked_at
+                WHERE COALESCE(results.status, '') NOT IN ('approved', 'rejected')""",
+            (company, country, selected_domain, candidate.get("confidence", 0),
+             candidate.get("evidence_url", ""), candidate.get("evidence_title", ""),
+             candidate.get("matched_name", ""), "review", notes,
+             datetime.now(timezone.utc).isoformat()),
+        )
+    return candidate
+
+
 def write_result(cx, company, result, country=""):
     company, country = company_key(company, country)
     if not company:
