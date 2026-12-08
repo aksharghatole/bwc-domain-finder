@@ -685,7 +685,8 @@ def add_manual_candidate(cx, company, country, domain, evidence_url, note=""):
     if not candidate_domain:
         raise ValueError("A valid public domain is required")
     source_url = str(evidence_url or "").strip()
-    if not domain_from(source_url):
+    parsed_source = urlparse(source_url)
+    if parsed_source.scheme not in ("http", "https") or not domain_from(source_url):
         raise ValueError("A public HTTP(S) evidence URL is required")
 
     existing = cx.execute(
