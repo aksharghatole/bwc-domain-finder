@@ -3,7 +3,7 @@ import io
 import sqlite3
 import pandas as pd
 import streamlit as st
-from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress, load_candidate_snapshot, candidate_export_rows, safe_spreadsheet_records, select_candidate_for_review
+from scraper import connect, lookup, eligible_companies, write_result, company_key, all_providers_wait, provider_wait, PROVIDERS, clear_research_cache, load_queue, save_queue, clear_queue, queue_progress, load_candidate_snapshot, candidate_export_rows, safe_spreadsheet_records, select_candidate_for_review, add_manual_candidate
 
 st.set_page_config(page_title="BWC Domain Finder — Research", page_icon="🔎", layout="wide")
 st.title("BWC Domain Finder — Automated Research")
@@ -154,7 +154,10 @@ else:
     st.info("Import a CSV/XLSX or resume your saved queue to see domain candidates here.")
 
 with st.expander("Compare researched domain candidates"):
-    snapshot_keys = cx.execute("SELECT company, country FROM candidate_snapshots ORDER BY company, country").fetchall()
+    # Include researched records without a shortlist so reviewers can add an external candidate.
+    snapshot_keys = cx.execute("""SELECT company, country FROM results
+        UNION SELECT company, country FROM candidate_snapshots
+        ORDER BY company, country""").fetchall()
     if not snapshot_keys:
         st.info("Run research to save candidate evidence. Older results have no saved shortlist yet.")
     else:
@@ -214,5 +217,21 @@ with st.expander("Compare researched domain candidates"):
                         st.success("Candidate saved as the current domain suggestion with review status. It is not verified or approved.")
                         st.rerun()
             st.caption("Selecting a candidate records it for manual review only. Approved or rejected records are never replaced.")
+        with st.form("manual_candidate_evidence"):
+            st.subheader("Add a manually found domain")
+            st.caption("Provide a public source URL. This records provenance only; it does not verify ownership or country.")
+            manual_domain = st.text_input("Domain")
+            manual_source = st.text_input("Evidence source URL")
+            manual_note = st.text_input("Reviewer note (optional)")
+            save_manual = st.form_submit_button("Add candidate evidence")
+        if save_manual:
+            try:
+                add_manual_candidate(cx, key[0], key[1], manual_domain, manual_source, manual_note)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                st.success("Candidate evidence saved without approval or an ownership claim.")
+                st.rerun()
+
 
 st.caption("Avoid bulk scraping websites where access is prohibited. DuckDuckGo search is accessed via an unofficial library; availability and permitted use may change. The app does not bypass CAPTCHAs or rate limits.")

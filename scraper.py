@@ -676,6 +676,68 @@ def select_candidate_for_review(cx, company, country, domain):
     return candidate
 
 
+def add_manual_candidate(cx, company, country, domain, evidence_url, note=""):
+    """Append a manually found domain with its source, without scoring or approving it."""
+    company, country = company_key(company, country)
+    if not company:
+        raise ValueError("Company name is required")
+    candidate_domain = domain_from(domain)
+    if not candidate_domain:
+        raise ValueError("A valid public domain is required")
+    source_url = str(evidence_url or "").strip()
+    parsed_source = urlparse(source_url)
+    if parsed_source.scheme not in ("http", "https") or not domain_from(source_url):
+        raise ValueError("A public HTTP(S) evidence URL is required")
+
+    existing = cx.execute(
+        "SELECT status FROM results WHERE company=? AND country=?", (company, country)
+    ).fetchone()
+    if existing is None:
+        raise ValueError("Research this company/country before adding candidate evidence")
+    if (existing[0] or "").casefold() in {"approved", "rejected"}:
+        raise ValueError("Approved or rejected results cannot be changed")
+
+    snapshot = cx.execute(
+        "SELECT payload FROM candidate_snapshots WHERE company=? AND country=?",
+        (company, country),
+    ).fetchone()
+    candidates = json.loads(snapshot[0]) if snapshot else []
+    if any(domain_from(item.get("domain", "")) == candidate_domain for item in candidates):
+        raise ValueError("This domain is already in the saved candidate evidence")
+    if len(candidates) >= 20:
+        raise ValueError("The shortlist is full; remove a candidate before adding another")
+
+    candidate = {
+        "rank": max((item.get("rank", 0) for item in candidates), default=0) + 1,
+        "domain": candidate_domain,
+        "confidence": 0,
+        "name_score": 0,
+        "country_evidence": "unknown",
+        "discovery_sources": ["manual"],
+        "discovery_url": source_url,
+        "evidence_url": source_url,
+        "evidence_title": "",
+        "matched_name": "",
+        "homepage_evidence": "",
+        "access_error": "",
+        "source_entities": [],
+        "cached_homepage": False,
+        "cached_discovery": False,
+        "notes": "Manually entered; domain ownership and country have not been independently verified."
+                + (f" Reviewer note: {str(note).strip()}" if str(note).strip() else ""),
+    }
+    candidates.append(candidate)
+    with cx:
+        cx.execute(
+            """INSERT INTO candidate_snapshots(company, country, payload, evaluated_at)
+               VALUES (?,?,?,?) ON CONFLICT(company, country) DO UPDATE SET
+               payload=excluded.payload, evaluated_at=excluded.evaluated_at""",
+            (company, country, json.dumps(candidates, ensure_ascii=False),
+             datetime.now(timezone.utc).isoformat()),
+        )
+    return candidate
+
+
 def write_result(cx, company, result, country=""):
     company, country = company_key(company, country)
     if not company:

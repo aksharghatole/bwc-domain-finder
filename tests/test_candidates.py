@@ -169,3 +169,32 @@ class CandidateEvidenceTests(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["access_error"], "Timeout")
         scraper.write_result(self.cx, "Acme", result)
         self.assertEqual(len(scraper.load_candidate_snapshot(self.cx, "Acme")[0]), 1)
+
+
+    def test_manual_candidate_keeps_provenance_without_claiming_verification(self):
+        scraper.write_result(self.cx, "Acme", {"domain": "", "status": "review"}, country="UK")
+        scraper.write_result(self.cx, "Acme", {
+            "candidates": [{"domain": "ranked.example", "rank": 1, "confidence": 64}]
+        }, country="UK")
+        added = scraper.add_manual_candidate(
+            self.cx, "Acme", "UK", "manual.example", "https://registry.example/company/acme",
+            "Regional entity page",
+        )
+        saved, _ = scraper.load_candidate_snapshot(self.cx, "Acme", "UK")
+        self.assertEqual(saved[-1], added)
+        self.assertEqual(added["confidence"], 0)
+        self.assertEqual(added["country_evidence"], "unknown")
+        self.assertEqual(added["discovery_sources"], ["manual"])
+        self.assertIn("not been independently verified", added["notes"])
+        self.assertEqual(added["evidence_url"], "https://registry.example/company/acme")
+
+    def test_manual_candidate_rejects_invalid_urls_duplicates_and_reviewed_records(self):
+        scraper.write_result(self.cx, "Acme", {"domain": "", "status": "review"}, country="UK")
+        with self.assertRaisesRegex(ValueError, "public HTTP"):
+            scraper.add_manual_candidate(self.cx, "Acme", "UK", "manual.example", "http://127.0.0.1")
+        scraper.add_manual_candidate(self.cx, "Acme", "UK", "manual.example", "https://source.example")
+        with self.assertRaisesRegex(ValueError, "already"):
+            scraper.add_manual_candidate(self.cx, "Acme", "UK", "https://manual.example", "https://source.example")
+        scraper.write_result(self.cx, "Acme", {"domain": "approved.example", "status": "approved"}, country="UK")
+        with self.assertRaisesRegex(ValueError, "Approved or rejected"):
+            scraper.add_manual_candidate(self.cx, "Acme", "UK", "another.example", "https://source.example")
