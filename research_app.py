@@ -75,7 +75,7 @@ with st.expander("Search settings", expanded=True):
     if st.button("Clear research cache"):
         clear_research_cache(cx)
         st.success("Research cache cleared. Saved company results were not changed.")
-    st.info("For unattended processing, select 1500 and keep this local app running. Search providers may rate-limit or block automated queries; a successful lookup is not guaranteed. Progress is saved after every company. Start with 5–10 to confirm searching works.")
+    st.info("For a large foreground batch, select 1500 and keep this local app running. Research starts only when you click Find domains automatically and stays in the active Streamlit session; it is not a background job. Search providers may rate-limit or block automated queries; a successful lookup is not guaranteed. Progress is saved after every company. Start with 5–10 to confirm searching works.")
 
 cooling = [(provider, provider_wait(provider)) for provider in PROVIDERS]
 cooling = [(provider, seconds) for provider, seconds in cooling if seconds]
